@@ -1,6 +1,6 @@
 # Threat model for removable media of unknown provenance
 
-[Project home](../README.md) | [Case study](case-chipsbnk-1e3d-198a.md)
+[Project home](../README.md)
 
 The question this project answers is not "how should this drive be configured"
 but "what about this drive can be established at all". Those are different

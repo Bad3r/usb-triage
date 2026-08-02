@@ -171,6 +171,6 @@ channel costs less than the time this procedure takes.
 
 - [Threat model](docs/threat-model.md): what each layer covers, provenance
   signals, and where the hard boundary is.
-- [Case study: ChipsBnk 1e3d:198a](docs/case-chipsbnk-1e3d-198a.md): the
-  zero-capacity diagnosis these scripts were written for, and the evidence chain
-  that placed the fault in the device's own controller.
+
+`examples/` holds a generated interface-allowlist rule for reference; produce
+your own with `05-gen-udev-rule.sh`.
