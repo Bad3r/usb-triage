@@ -1,0 +1,21 @@
+# Host protection for the suspect ChipsBnk drive 1e3d:198a.
+#
+# After an MPTool reflash, a drive can come back advertising extra interfaces.
+# A BadUSB-style HID interface would let it type into your session the moment
+# it is plugged in. This refuses to authorize any interface from this device
+# that is not USB mass storage (class 08).
+#
+# Interface-level authorization requires Linux >= 4.16.
+#
+# Install (test):  sudo cp 99-chipsbnk-hid-block.rules /etc/udev/rules.d/
+#                  sudo udevadm control --reload-rules
+# Verify:          udevadm test /sys/bus/usb/devices/3-7:1.0
+#
+# On NixOS, prefer the services.udev.extraRules snippet in README.md so the
+# rule survives a rebuild.
+
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", \
+  ATTRS{idVendor}=="1e3d", ATTRS{idProduct}=="198a", \
+  ATTR{bInterfaceClass}!="08", \
+  ATTR{authorized}="0", \
+  RUN+="/run/current-system/sw/bin/logger -t chipsbnk-block 'blocked non-storage interface class %s{bInterfaceClass} from 1e3d:198a'"
