@@ -105,10 +105,28 @@ scsi_generic_of_block() {
   return 1
 }
 
-# resolve_target <arg> -> sets TARGET_DEV, TARGET_BASE, TARGET_USB, TARGET_VIDPID
+# byid_of_block <sdX> -> stable /dev/disk/by-id path, most specific first
+# Prefers a usb- link (carries vendor, model, and serial) over wwn-, which is
+# opaque. Counterfeit drives often expose no serial, in which case the kernel
+# synthesizes a name that is stable only while the device stays plugged in.
+byid_of_block() {
+  local base="$1" l target
+  for pref in 'usb-' 'ata-' 'scsi-' 'wwn-' ''; do
+    for l in /dev/disk/by-id/"$pref"*; do
+      [ -L "$l" ] || continue
+      case "$(basename "$l")" in *-part[0-9]*) continue ;; esac
+      target="$(readlink -f "$l")"
+      [ "$target" = "/dev/$base" ] && { echo "$l"; return 0; }
+    done
+  done
+  return 1
+}
+
+# resolve_target <arg> -> sets TARGET_DEV, TARGET_BASE, TARGET_USB,
+#                              TARGET_VIDPID, TARGET_BYID
 # shellcheck disable=SC2034  # these are the function's output, read by callers
-# <arg> may be /dev/sdX, sdX, or vid:pid. An empty arg auto-selects when exactly
-# one removable USB block device is present, and refuses otherwise.
+# <arg> may be /dev/disk/by-id/..., /dev/sdX, sdX, or vid:pid. An empty arg
+# auto-selects when exactly one removable USB block device is present.
 resolve_target() {
   local arg="${1:-}"
 
@@ -122,7 +140,7 @@ resolve_target() {
       found+=("$base")
     done
     case "${#found[@]}" in
-      0) die "no removable USB block device found. Pass /dev/sdX or vid:pid." ;;
+      0) die "no removable USB block device found. Pass a by-id path, /dev/sdX, or vid:pid." ;;
       1) arg="${found[0]}" ;;
       *) die "multiple removable USB devices (${found[*]}). Name one explicitly." ;;
     esac
@@ -134,15 +152,29 @@ resolve_target() {
       || die "no USB device matching $TARGET_VIDPID is plugged in"
     TARGET_DEV="$(block_from_vidpid "$TARGET_VIDPID" || true)"
     TARGET_BASE="${TARGET_DEV#/dev/}"
+    [ -n "$TARGET_BASE" ] && TARGET_BYID="$(byid_of_block "$TARGET_BASE" || true)"
     return 0
   fi
 
-  TARGET_DEV="$arg"
-  [ "${TARGET_DEV#/dev/}" = "$TARGET_DEV" ] && TARGET_DEV="/dev/$TARGET_DEV"
-  [ -b "$TARGET_DEV" ] || die "$TARGET_DEV is not a block device"
+  local given="$arg"
+  [ "${given#/dev/}" = "$given" ] && [ "${given#/}" = "$given" ] && given="/dev/$given"
+  [ -b "$given" ] || die "$given is not a block device"
+  # by-id entries are symlinks; the interlocks and sysfs lookups need the
+  # kernel name behind them.
+  TARGET_DEV="$(readlink -f "$given")"
   TARGET_BASE="$(basename "$TARGET_DEV")"
   TARGET_USB="$(usb_sysfs_from_block "$TARGET_BASE" || true)"
   TARGET_VIDPID="$(vidpid_of_block "$TARGET_BASE" || true)"
+  TARGET_BYID="$(byid_of_block "$TARGET_BASE" || true)"
+}
+
+# assert_whole_disk <dev> -- the destructive path repartitions, so a partition
+# or mapper target is always a mistake rather than a narrower request.
+assert_whole_disk() {
+  local dev="$1" type
+  type="$(lsblk -ndo TYPE "$dev" 2>/dev/null || true)"
+  [ "$type" = "disk" ] \
+    || die "$dev is a '$type', not a whole disk. Pass the parent device."
 }
 
 # assert_usb_removable <dev> -- transport and removable-flag interlock

@@ -12,7 +12,10 @@
 # pass destroys the filesystem and any file-resident malware; that is the entire
 # benefit available at this layer. It does not touch controller firmware.
 #
-# usage: sudo ./04-verify-and-format.sh /dev/sdX [options]
+# usage: sudo ./04-verify-and-format.sh <target> [options]
+#   <target>         /dev/disk/by-id/usb-... (preferred), /dev/sdX, or vid:pid.
+#                    A by-id path still names the same hardware after a replug;
+#                    sdX does not survive re-enumeration.
 #   --label NAME     volume label (default USB)
 #   --fs FS          exfat | ntfs | vfat | ext4   (default exfat)
 #   --scheme SCHEME  mbr | gpt                    (default mbr)
@@ -41,8 +44,7 @@ while [ $# -gt 0 ]; do
 done
 
 need_root
-[ -n "$DEV" ] || die "usage: $0 /dev/sdX [--label NAME] [--fs exfat|ntfs|vfat|ext4] [--scheme mbr|gpt]"
-[ -b "$DEV" ] || die "$DEV is not a block device"
+[ -n "$DEV" ] || die "usage: $0 <by-id path|/dev/sdX> [--label NAME] [--fs exfat|ntfs|vfat|ext4] [--scheme mbr|gpt]"
 
 case "$FS" in exfat|ntfs|vfat|ext4) ;; *) die "--fs must be exfat, ntfs, vfat or ext4" ;; esac
 case "$SCHEME" in mbr|gpt) ;; *) die "--scheme must be mbr or gpt" ;; esac
@@ -50,7 +52,12 @@ if [ "$FS" = "vfat" ] && [ "${#LABEL}" -gt 11 ]; then
   die "vfat labels are limited to 11 characters (got ${#LABEL}: $LABEL)"
 fi
 
+GIVEN="$DEV"
+resolve_target "$DEV"
+DEV="$TARGET_DEV"
+
 hdr "1. Safety interlocks"
+assert_whole_disk "$DEV"
 assert_usb_removable "$DEV"
 assert_not_system_disk "$DEV"
 
@@ -63,11 +70,23 @@ lsblk -no MOUNTPOINTS "$DEV" | grep -q . && die "still mounted, refusing"
 
 SIZE_B="$(blockdev --getsize64 "$DEV")"
 [ "$SIZE_B" -gt 0 ] || die "$DEV reports zero capacity; nothing to format. Run 01-diagnose.sh and 02-sense.sh first."
-info "target: $DEV  size: $SIZE_B bytes ($((SIZE_B / 1024 / 1024)) MiB)  fs: $FS  scheme: $SCHEME"
+
+# The kernel name is what the interlocks act on, but it is the least stable
+# identifier the operator can check: a re-enumeration reorders sdX. The gate
+# below shows the persistent identity so the confirmation is made against
+# something that still names the same hardware after a replug.
+echo
+info "requested:  $GIVEN"
+info "kernel:     $DEV"
+info "by-id:      ${TARGET_BYID:-<none: device exposes no stable identifier>}"
+info "usb id:     ${TARGET_VIDPID:-unknown}"
+info "size:       $SIZE_B bytes ($((SIZE_B / 1024 / 1024)) MiB)"
+info "target fs:  $FS on $SCHEME"
+[ -n "${TARGET_BYID:-}" ] || warn "no by-id link. Counterfeit drives frequently omit the serial descriptor; re-verify the kernel name has not moved since you looked."
 lsblk -o NAME,SIZE,TYPE,TRAN,RM,MODEL,SERIAL "$DEV"
 
 echo
-confirm_word ERASE "Type ERASE to wipe $DEV irreversibly: "
+confirm_word ERASE "Type ERASE to wipe the device above irreversibly: "
 
 if [ "$SKIP_PROBE" -eq 0 ]; then
   hdr "2. Real-capacity test (detects counterfeit/fake-size flash)"
